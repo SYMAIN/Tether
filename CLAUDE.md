@@ -118,7 +118,6 @@ LEDGER_DB=data/ledger.db        # optional, SQLite ledger path
 | `midnight_nag_persist` | 00:00 daily |
 | `run_morning_jobs` | 09:00 daily |
 | `eod_sweep` | 22:00 daily |
-| `inactivity_check` | 17:00 daily |
 | `weekly_queue_summary` | Sunday 09:00 |
 
 ## Key Invariants

@@ -1,5 +1,7 @@
 import datetime
-from ledger import format_grade_line, replay_grade, grade_letter, GRADE_BASELINE
+from ledger import (
+    format_grade_line, replay_grade, grade_letter, GRADE_BASELINE, GRADE_NAG_DAY_CAP,
+)
 
 D = datetime.date(2026, 11, 1)
 
@@ -20,7 +22,7 @@ def test_repeat_pushes_cost_more():
 
 def test_nag_day_cost_is_capped():
     many = [row("2026-11-01", "nag_ignored", f"t{i}") for i in range(10)]
-    assert replay_grade(many, D) == GRADE_BASELINE - 6
+    assert replay_grade(many, D) == GRADE_BASELINE - GRADE_NAG_DAY_CAP
 
 
 def test_completion_on_time_beats_late():

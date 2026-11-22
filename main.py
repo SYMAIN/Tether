@@ -1403,35 +1403,6 @@ async def weekly_queue_summary():
     log("[JOB] Weekly Queue sent")
 
 
-async def inactivity_check():
-    deadlines = get_tether_deadlines()
-    if not deadlines:
-        return
-    today = datetime.datetime.now(TORONTO_TZ).date()
-    all_stale = all(
-        min(
-            (
-                today
-                - datetime.date.fromisoformat(
-                    parse_meta(e).get("last_modified", str(today))
-                )
-            ).days,
-            (
-                today
-                - datetime.date.fromisoformat(
-                    parse_meta(e).get("created_at", str(today))
-                )
-            ).days,
-        )
-        >= 5
-        for e in deadlines
-    )
-    if all_stale:
-        await dm_user(
-            "📋 No queue changes in 5 days. Still accurate? Reply in #tether."
-        )
-
-
 def already_ran_today(keyword: str) -> bool:
     today = datetime.datetime.now(TORONTO_TZ).strftime("%Y-%m-%d")
     if not os.path.exists(LOG_FILE):
@@ -1850,7 +1821,7 @@ async def on_ready():
     if TEST_MODE:
         print("TEST MODE — all jobs fire in 2 minutes")
         fire_at = datetime.datetime.now(TORONTO_TZ) + datetime.timedelta(minutes=2)
-        jobs = [send_overdue_nag, eod_sweep, inactivity_check, weekly_queue_summary]
+        jobs = [send_overdue_nag, eod_sweep, weekly_queue_summary]
         if MORNING_BRIEFING_ENABLED:
             jobs.append(run_morning_jobs)
         for job in jobs:
@@ -1894,13 +1865,6 @@ async def on_ready():
             misfire_grace_time=None,
             coalesce=True,
         )
-        scheduler.add_job(
-            inactivity_check,
-            CronTrigger(hour=17, minute=0, timezone=TORONTO_TZ),
-            misfire_grace_time=None,
-            coalesce=True,
-        )
-
         await send_overdue_nag()
 
         now = datetime.datetime.now(TORONTO_TZ)
@@ -1913,8 +1877,6 @@ async def on_ready():
                     await run_morning_jobs()
             elif is_sunday and not already_ran_today("Weekly Queue"):
                 await weekly_queue_summary()
-        if now.hour >= 17 and not already_ran_today("No queue changes"):
-            await inactivity_check()
         if now.hour >= 22 and not already_ran_today("EOD"):
             await eod_sweep()
 

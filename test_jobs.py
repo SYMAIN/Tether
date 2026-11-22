@@ -1,6 +1,6 @@
 """
 test_jobs.py — run scheduled jobs on demand without starting the full bot.
-Usage: python test_jobs.py [morning|eod|inactivity|queue|nag|retro|sync|debug|all]
+Usage: python test_jobs.py [morning|eod|queue|nag|retro|sync|debug|all]
 Defaults to 'all' (the DM-producing jobs) if no argument given.
 
 Thin runner over main.py: it imports the real job functions instead of
@@ -111,7 +111,6 @@ OFFLINE_JOBS = {
 DISCORD_JOBS = {
     "morning": main.morning_briefing,
     "eod": main.eod_sweep,
-    "inactivity": main.inactivity_check,
     "queue": main.weekly_queue_summary,
     "nag": test_nag,
     "retro": test_retro,
@@ -142,7 +141,6 @@ async def on_ready():
         targets = [
             main.morning_briefing,
             main.eod_sweep,
-            main.inactivity_check,
             main.weekly_queue_summary,
             test_nag,
         ]

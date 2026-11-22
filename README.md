@@ -269,7 +269,6 @@ Tether can proactively DM:
 - Upcoming deadline warnings
 - Weekly queue summaries (per project, flagging AT RISK ones)
 - Overdue task follow-ups
-- Queue inactivity checks
 
 ### Scheduled Jobs (America/Toronto)
 
@@ -279,7 +278,6 @@ Tether can proactively DM:
 | `midnight_nag_persist` | 00:00 daily    |
 | `run_morning_jobs`     | 09:00 daily    |
 | `eod_sweep`            | 22:00 daily    |
-| `inactivity_check`     | 17:00 daily    |
 | `weekly_queue_summary` | Sunday 09:00   |
 
 `send_overdue_nag` reconciles Belki every 30 min regardless of quiet hours;

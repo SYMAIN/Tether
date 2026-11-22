@@ -626,12 +626,17 @@ if __name__ == "__main__":
 # forever. Reporting only — never feeds scheduling or nag cadence.
 GRADE_BASELINE = 80.0
 GRADE_DRIFT = 0.05          # fraction of the gap to baseline closed per day
-GRADE_PUSH_BASE = 3.0       # nth push on the same task costs base * n ...
-GRADE_PUSH_MAX = 9.0        # ... capped here
-GRADE_NAG_DAY = 2.0         # per task per day its nags went ignored
-GRADE_NAG_DAY_CAP = 6.0     # total ignored-nag cost in one day
-GRADE_COMPLETE = 3.0
-GRADE_ON_TIME_BONUS = 1.0
+# Every increment below was halved 2026-11-21 (Simon: "the grade moves too
+# fast"). Replayed against the VM ledger (138 rows, Jul-Nov): biggest 7-day
+# swing +15/-24 -> +9/-15, largest one-day move 15 -> 7.6, weeks moving 8+
+# points 36 of 108 -> 6, mean unchanged (82). Halving only the completion
+# gain was rejected: it dropped the mean to 74 and left the swings as large.
+GRADE_PUSH_BASE = 1.5       # nth push on the same task costs base * n ...
+GRADE_PUSH_MAX = 4.5        # ... capped here
+GRADE_NAG_DAY = 1.0         # per task per day its nags went ignored
+GRADE_NAG_DAY_CAP = 3.0     # total ignored-nag cost in one day
+GRADE_COMPLETE = 1.5
+GRADE_ON_TIME_BONUS = 0.5
 
 _LETTERS = [(93, "A"), (90, "A-"), (87, "B+"), (83, "B"), (80, "B-"),
             (77, "C+"), (73, "C"), (70, "C-"), (67, "D+"), (60, "D")]
