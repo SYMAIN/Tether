@@ -1403,6 +1403,18 @@ async def weekly_queue_summary():
     log("[JOB] Weekly Queue sent")
 
 
+async def upcoming_heads_up_job():
+    """Daily 6 PM: one DM counting down every deadline due in the next 7 days."""
+    if already_ran_today("Coming-up heads-up"):
+        return
+    today = datetime.datetime.now(TORONTO_TZ).date()
+    items = [(d, _brief_label(e)) for e in get_tether_deadlines() if (d := _due_date(e))]
+    msg = display.upcoming_heads_up(items, today)
+    if msg:
+        await dm_user(msg)
+    log("[JOB] Coming-up heads-up sent" if msg else "[JOB] Coming-up heads-up: nothing due")
+
+
 def already_ran_today(keyword: str) -> bool:
     today = datetime.datetime.now(TORONTO_TZ).strftime("%Y-%m-%d")
     if not os.path.exists(LOG_FILE):
@@ -1821,7 +1833,7 @@ async def on_ready():
     if TEST_MODE:
         print("TEST MODE — all jobs fire in 2 minutes")
         fire_at = datetime.datetime.now(TORONTO_TZ) + datetime.timedelta(minutes=2)
-        jobs = [send_overdue_nag, eod_sweep, weekly_queue_summary]
+        jobs = [send_overdue_nag, eod_sweep, weekly_queue_summary, upcoming_heads_up_job]
         if MORNING_BRIEFING_ENABLED:
             jobs.append(run_morning_jobs)
         for job in jobs:
@@ -1859,6 +1871,12 @@ async def on_ready():
                 misfire_grace_time=None,
                 coalesce=True,
             )
+        scheduler.add_job(
+            upcoming_heads_up_job,
+            CronTrigger(hour=18, minute=0, timezone=TORONTO_TZ),
+            misfire_grace_time=None,
+            coalesce=True,
+        )
         scheduler.add_job(
             eod_sweep,
             CronTrigger(hour=22, minute=0, timezone=TORONTO_TZ),

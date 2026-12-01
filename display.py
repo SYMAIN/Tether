@@ -130,3 +130,30 @@ def fmt_times(times: int) -> str:
     if times == 2:
         return "twice"
     return f"{times}×"
+
+
+def upcoming_heads_up(
+    items: list[tuple[datetime.date, str]], today: datetime.date, days: int = 7
+) -> str | None:
+    """Daily evening DM: every deadline from tonight through `days` ahead.
+
+    Undated Belki tasks are packed to "Sunday 23:59" of their week, so without
+    this the first word Simon hears about them is the overdue nag. A daily
+    countdown lets the work start while there is still time. `items` is
+    (due date, label) pairs; overdue ones are left to the nag. Returns None
+    when nothing falls in the window, so the job stays silent.
+    """
+    end = today + datetime.timedelta(days=days)
+    by_day: dict[datetime.date, list[str]] = {}
+    for due, label in items:
+        if today <= due <= end:
+            by_day.setdefault(due, []).append(label)
+    if not by_day:
+        return None
+    n = sum(len(v) for v in by_day.values())
+    lines = [f"📅 **Coming up:** {n} task{'s' if n != 1 else ''} due in the next {days} days."]
+    for day in sorted(by_day):
+        left = (day - today).days
+        when = "tonight" if left == 0 else ("tomorrow" if left == 1 else f"{_WEEKDAYS[day.weekday()]} ({left} days)")
+        lines.append(f"• {when}: " + ", ".join(by_day[day]))
+    return "\n".join(lines)
