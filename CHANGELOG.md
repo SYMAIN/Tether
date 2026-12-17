@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.1 — 2026-12-17
+
+**Multi-parent depends_on:** `depends_on::` accepts a comma-separated list of ids; a task stays blocked until every listed task is checked off. Missing or self ids in the list are dropped with a parser note. Single-id cards are unchanged.
+
 ## v1.1.0 — 2026-10-06
 
 **Short names:** Belki tasks gain an optional `short::` field to override auto-derived handles. Effective handle = `short::` else middle segment of `id::` (e.g. `task-endcard1-4h7m2q` → `endcard1`); ad-hoc tasks have none. Commands now accept handles as exact targets (`push endcard1 because ...`, `done [endcard1]`), winning before title/project word matching. Sync warns of duplicate handles.

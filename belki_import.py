@@ -23,14 +23,15 @@ packing (EVENINGS_PER_WEEK per week); a task without an estimate
 conservatively fills its whole week. A task with a future due:: keeps that
 exact date instead of being packed; a past due:: is repacked.
 
-depends_on:: names one other task's id:: as a prerequisite. A task with an
+depends_on:: names one task's id:: as a prerequisite, or several
+comma-separated (wait on all of them). A task with any
 open (not `- [x]`) dependency is invisible to both the weekly evening
 allocator and the importer — it never gets scheduled, and its evenings
 aren't counted as spendable this week — until the dependency is checked off.
 A depends_on:: naming itself or an id that doesn't exist anywhere in Belki is
-ignored (surfaced as a parser note), not treated as blocking forever. No
-transitive chains: only the one named task is checked, so A blocking on B
-blocking on C does not make A wait on C. If depends_on:: is added to a task
+ignored (surfaced as a parser note), not treated as blocking forever.
+Chains work naturally (C waits on B, which isn't checked off until done);
+only the named parents are checked, and a cycle blocks both forever. If depends_on:: is added to a task
 *after* it was already imported (already has a ⏰ event), sync() clears that
 event too — the same delete_deadline path status:: parked uses — since
 otherwise the new dependency would silently do nothing until the event
@@ -329,13 +330,20 @@ def annotate_dependencies(tasks: list[dict]) -> list[str]:
             t["depends_on"] = None
             t["blocked_by"] = None
             continue
-        parent = by_id.get(dep)
-        if parent is None:
-            notes.append(f'"{t["name"][:60]}": depends_on:: {dep} not found, ignored')
-            t["depends_on"] = None
-            t["blocked_by"] = None
-            continue
-        t["blocked_by"] = parent if not parent["done"] else None
+        # Comma-separated list = wait on all of them (fan-in). blocked_by is
+        # the first still-open parent; each missing id is noted and dropped.
+        valid = []
+        for d in (x.strip() for x in dep.split(",")):
+            if not d:
+                continue
+            if d == t["id"]:
+                notes.append(f'"{t["name"][:60]}": depends_on:: references itself, ignored')
+            elif d not in by_id:
+                notes.append(f'"{t["name"][:60]}": depends_on:: {d} not found, ignored')
+            else:
+                valid.append(d)
+        t["depends_on"] = ", ".join(valid) or None
+        t["blocked_by"] = next((by_id[d] for d in valid if not by_id[d]["done"]), None)
     return notes
 
 
