@@ -1318,7 +1318,9 @@ def weekly_section() -> list[str]:
     Sorted by date rather than by priority_score: this is the "what does the
     week look like" view, and the focus pick above already answers "what now".
     """
-    deadlines = get_tether_deadlines()
+    # Overdue events too: get_tether_deadlines() starts at now, so without
+    # them this said "queue is empty" while the nag loop chased overdue tasks.
+    deadlines = get_overdue_tether_events() + get_tether_deadlines()
     if not deadlines:
         return ["Coming up: queue is empty."]
     today = datetime.datetime.now(TORONTO_TZ).date()
@@ -1976,7 +1978,7 @@ async def on_message(message):
 
             # --- NEXT ---
             if command.get("action") == "next":
-                deadlines = get_tether_deadlines()
+                deadlines = get_overdue_tether_events() + get_tether_deadlines()
                 if not deadlines:
                     await message.reply(
                         "Queue is empty. Nothing to work on.", mention_author=False

@@ -755,6 +755,20 @@ def _fits(used: int, need: int) -> bool:
     return used == 0 or used + need <= EVENINGS_PER_WEEK
 
 
+def _evening_due(
+    week_sunday: datetime.date, used_before: int, need: int, today: datetime.date
+) -> datetime.date:
+    """Due date for a task packed into `week_sunday`'s bucket: one evening per
+    estimate unit, laid end to end from the week's first open evening.
+
+    Before 2026-12-21 every packed task was due the week's Sunday, so nothing
+    came due Mon-Sat and everything unfinished went overdue at once on Monday.
+    """
+    start = max(week_sunday - datetime.timedelta(days=6), today + datetime.timedelta(days=1))
+    due = start + datetime.timedelta(days=used_before + max(need, 1) - 1)
+    return min(due, week_sunday)
+
+
 def _need(task: dict) -> int:
     return task["estimate"] if task["estimate"] is not None else EVENINGS_PER_WEEK
 
@@ -1280,8 +1294,9 @@ def sync(
             else:
                 while not _fits(usage.get(slot.isoformat(), 0), need):
                     slot += datetime.timedelta(days=7)
-                due = slot.isoformat()
-                usage[due] = usage.get(due, 0) + need
+                used = usage.get(slot.isoformat(), 0)
+                usage[slot.isoformat()] = used + need
+                due = _evening_due(slot, used, need, today).isoformat()
             try:
                 insert_deadline(
                     f"{ledger.DEADLINE_PREFIX} {t['name']} — DUE",
