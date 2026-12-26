@@ -120,13 +120,13 @@ def tether(monkeypatch, tmp_path):
     return t
 
 
-def task(name, due, short, priority="P3", text=""):
+def task(name, due, short, priority="P3", text="", **meta):
     edge = {"dateTime": f"{due}T23:59:00-05:00"}
     body = f"\n\n{text}" if text else ""
     return {
         "id": short,
         "summary": f"⏰ {name} — DUE",
-        "description": main.build_meta(short=short, priority=priority)
+        "description": main.build_meta(short=short, priority=priority, **meta)
         + f"\nOriginally due: {due}{body}",
         "start": edge,
         "end": dict(edge),
@@ -200,3 +200,70 @@ def test_briefing_leaves_out_all_day_events_on_other_days(tether):
         all_day("Tomorrow", "2026-12-25", "2026-12-26"),
     )
     assert "Today: nothing on the calendar" in briefing(tether)
+
+
+# --- the card's text stays on the event ---
+# The midnight job and every push rebuilt the description without it. The next
+# sync put it back, counted that as an edit and sent a DM about nothing.
+NOTE = "Use the leftover green paint.\nBrushes are in the shed."
+
+
+def description(t):
+    return t.calendar.store["fence"]["description"]
+
+
+def test_midnight_job_keeps_the_card_text(tether):
+    tether.now = at(25, 0)
+    tether.calendar.add(task("Paint the fence", "2026-12-23", "fence", text=NOTE))
+    main.unacknowledged_overdue.add("fence")
+    asyncio.run(main.midnight_nag_persist())
+    assert "nag_ignored=1" in description(tether)
+    assert description(tether).endswith(f"Originally due: 2026-12-23\n\n{NOTE}")
+
+
+def test_push_keeps_the_card_text(tether):
+    tether.calendar.add(task("Paint the fence", "2026-12-23", "fence", text=NOTE))
+    [event] = main.get_overdue_tether_events()
+    main.do_push(event, "rain", {"target_date": "2026-12-27", "explicit_when": True}, "")
+    assert "pushes=1" in description(tether)
+    assert description(tether).endswith(f"Originally due: 2026-12-23\n\n{NOTE}")
+
+
+def test_push_count_update_keeps_the_card_text(tether):
+    tether.calendar.add(task("Paint the fence", "2026-12-23", "fence", text=NOTE))
+    main.update_event_meta("fence", 2)
+    assert "pushes=2" in description(tether)
+    assert description(tether).endswith(f"Originally due: 2026-12-23\n\n{NOTE}")
+
+
+def test_hand_made_event_keeps_its_own_notes(tether):
+    # No sync ever restores these: dropped once, they were gone.
+    event = task("Paint the fence", "2026-12-23", "fence")
+    event["description"] = "Ask the neighbour first."
+    tether.calendar.add(event)
+    main.unacknowledged_overdue.add("fence")
+    asyncio.run(main.midnight_nag_persist())
+    assert description(tether).endswith("Originally due: 2026-12-23\n\nAsk the neighbour first.")
+
+
+def test_sync_after_midnight_has_nothing_to_report(tether, monkeypatch, tmp_path):
+    (tmp_path / "Data").mkdir()
+    (tmp_path / "Data" / "2026-12.md").write_text(
+        "- [ ] Paint the fence\n  id:: task-fence-aaaaaa\n  priority:: P3\n"
+        "  project:: Home\n  short:: fence\n  estimate:: 1\n  touches:: shed\n"
+        "  done_when:: it is green\n  description:: Use the leftover green paint.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "projects.md").write_text("- Home\n  status:: active\n", encoding="utf-8")
+    monkeypatch.setattr(main.belki_import, "BELKI_PATH", str(tmp_path))
+    tether.now = at(25, 0)
+    tether.calendar.add(task(
+        "Paint the fence", "2026-12-23", "fence", text="Use the leftover green paint.",
+        belki_id="task-fence-aaaaaa", project="Home", estimate=1,
+    ))
+    main.unacknowledged_overdue.add("fence")
+    asyncio.run(main.midnight_nag_persist())
+    tether.user.sent.clear()
+    tether.now = at(25, 0, 30)
+    asyncio.run(main.dm_sync_result(*main.run_belki_sync()))
+    assert tether.user.sent == []

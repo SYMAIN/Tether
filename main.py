@@ -136,6 +136,24 @@ def build_meta(
     return meta
 
 
+def restamp(event: dict, meta: dict, due: str) -> str:
+    """The event's description with a new [TETHER_META] block and its text kept.
+
+    The Belki card's text sits below the "Originally due:" line. The midnight job
+    and every push used to rebuild the description without it, so the next sync
+    put it back, counted that as an edit and sent a DM about nothing. A hand-made
+    ⏰ event has no such line: its whole description is the text, and no sync
+    would ever restore it (fixed 2026-12-26).
+    """
+    desc = event.get("description") or ""
+    m = re.search(r"Originally due: (\d{4}-\d{2}-\d{2})(.*)", desc, re.DOTALL)
+    if m:
+        due, text = m.groups()
+    else:
+        text = f"\n\n{desc}" if desc and "[TETHER_META]" not in desc else ""
+    return f"{build_meta(**meta)}\nOriginally due: {due}{text}"
+
+
 def log(entry: str):
     # encoding is explicit everywhere in this file: the log carries the emoji
     # from every DM (⏰ 📅 ✅ 🔧), so on a host whose default isn't UTF-8 —
@@ -252,18 +270,9 @@ def update_event_meta(event_id: str, pushes: int):
     """Increments push count and updates last_modified on a Tether event."""
     event = get_service().events().get(calendarId="primary", eventId=event_id).execute()
     meta = parse_meta(event)
-    desc = event.get("description", "") or ""
-    orig_match = re.search(r"Originally due: (\d{4}-\d{2}-\d{2})", desc)
-    original_due = orig_match.group(1) if orig_match else None
-
     meta["pushes"] = pushes
     meta["last_modified"] = datetime.datetime.now(TORONTO_TZ).strftime("%Y-%m-%d")
-    new_due = event["start"]["dateTime"][:10]
-
-    description = build_meta(**meta)
-    description += f"\nOriginally due: {original_due or new_due}"
-
-    event["description"] = description
+    event["description"] = restamp(event, meta, event["start"]["dateTime"][:10])
     get_service().events().update(
         calendarId="primary", eventId=event_id, body=event
     ).execute()
@@ -1185,15 +1194,9 @@ async def midnight_nag_persist():
             continue
         event = get_service().events().get(calendarId="primary", eventId=eid).execute()
         meta = parse_meta(event)
-        desc = event.get("description", "") or ""
-        orig_match = re.search(r"Originally due: (\d{4}-\d{2}-\d{2})", desc)
-        original_due = (
-            orig_match.group(1) if orig_match else event["start"]["dateTime"][:10]
-        )
         meta["nag_ignored"] = meta.get("nag_ignored", 0) + 1
         meta["last_modified"] = datetime.datetime.now(TORONTO_TZ).strftime("%Y-%m-%d")
-        new_desc = build_meta(**meta) + f"\nOriginally due: {original_due}"
-        event["description"] = new_desc
+        event["description"] = restamp(event, meta, event["start"]["dateTime"][:10])
         get_service().events().update(calendarId="primary", eventId=eid, body=event).execute()
         ledger.record_nag_ignored(event, nag_count)
         log(f"[MIDNIGHT] incremented nag_ignored on {event.get('summary')}")
@@ -1710,9 +1713,6 @@ def do_push(e: dict, push_reason: str, command: dict, content: str) -> str:
     """Push one resolved event. Shared by the text `push` command and the Push button."""
     event_id = e["id"]
     meta = parse_meta(e)
-    desc = e.get("description", "") or ""
-    orig_match = re.search(r"Originally due: (\d{4}-\d{2}-\d{2})", desc)
-    original_due = orig_match.group(1) if orig_match else e["start"]["dateTime"][:10]
     old_due = e["start"]["dateTime"][:10]
     name = clean_name(e["summary"])
 
@@ -1730,8 +1730,7 @@ def do_push(e: dict, push_reason: str, command: dict, content: str) -> str:
     meta["pushes"] = meta["pushes"] + 1
     meta["last_modified"] = datetime.datetime.now(TORONTO_TZ).strftime("%Y-%m-%d")
     meta["last_push_reason"] = push_reason
-    new_desc = build_meta(**meta) + f"\nOriginally due: {original_due}"
-    e["description"] = new_desc
+    e["description"] = restamp(e, meta, old_due)
 
     get_service().events().update(calendarId="primary", eventId=event_id, body=e).execute()
     ledger.record_pushed(e, target_date, push_reason, "user_push", old_due=old_due)

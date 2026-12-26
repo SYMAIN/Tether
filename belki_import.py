@@ -133,7 +133,7 @@ _ANYKEY_RE = re.compile(r"^\s+([A-Za-z0-9_-]+)::(?:\s|$)")
 _KNOWN_TASK_KEYS = frozenset(
     {"estimate", "est", "due", "project", "description", "id", "priority",
      "created", "labels", "completed", "depends_on", "status", "short",
-     "update"}
+     "update", "touches", "done_when"}
 )
 # Free-text fields whose wrapped lines may quote `key::` prose.
 _PROSE_KEYS = frozenset({"description", "update"})

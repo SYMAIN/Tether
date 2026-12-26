@@ -56,3 +56,16 @@ def test_update_field_not_flagged_unknown(tmp_path):
     tasks, _skipped, notes = belki_import.parse_data_file(str(p))
     assert len(tasks) == 1
     assert notes == []
+
+
+def test_touches_and_done_when_not_flagged_unknown(tmp_path):
+    # /update writes both on every new card.
+    p = tmp_path / "2026-12.md"
+    p.write_text(
+        "- [ ] Paint the fence\n  project:: Home\n  estimate:: 1\n"
+        "  touches:: shed\n  done_when:: it is green\n  deadline:: 2026-12-30\n",
+        encoding="utf-8",
+    )
+    _tasks, _skipped, notes = belki_import.parse_data_file(str(p))
+    # The typo is still caught; only the two real fields go quiet.
+    assert len(notes) == 1 and "deadline::" in notes[0]
