@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.1.2 — 2026-12-26
+
+**Briefing:** No longer says "nothing on the calendar" next to an overdue or upcoming task, and lists all-day events.
+
+**Card text:** Pushing a task, or leaving it overdue past midnight, stripped the card's text off its calendar event; the next sync put it back and sent a DM about it. The text now stays (`restamp()`). `touches::` and `done_when::` are known card fields and raise no parser note.
+
+**All clear:** 22:00 names the tasks still due that night instead of saying "Queue is clean". "When is X due?" finds overdue tasks. Finishing a task no longer says "Queue is clear" while others are overdue.
+
+**Reminders:** Two quick ones, then one every two hours (was every 30 minutes). The header is part of the first message instead of one of its own.
+
+**Upkeep:** Package versions pinned. `scripts/backup_ledger.ps1` copies the ledger to a PC. Nine unused functions removed.
+
 ## v1.1.1 — 2026-12-17
 
 **Multi-parent depends_on:** `depends_on::` accepts a comma-separated list of ids; a task stays blocked until every listed task is checked off. Missing or self ids in the list are dropped with a parser note. Single-id cards are unchanged.

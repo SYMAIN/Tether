@@ -6,7 +6,8 @@ Python hooks (never LLM-initiated). The read side powers the weekly
 retrospective. A broken ledger must never break the bot: all writes swallow
 exceptions and log to tether.log instead of raising.
 
-Run `python ledger.py` to print the retrospective as a smoke test.
+Run `python ledger.py` to print the retrospective as a smoke test, or
+`python ledger.py snapshot` to write a copy of the database to stdout.
 """
 
 import datetime
@@ -14,6 +15,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 
 import pytz
@@ -279,9 +281,7 @@ def _meta_field(event: dict, key: str):
 
 def record_completed(event: dict):
     # Carry project and estimate onto the completed row. Without them a
-    # completion can't be attributed, and velocity() — which is what makes
-    # project deadlines forecastable against real output rather than against
-    # a task list that churns every session — has nothing to measure.
+    # completion can't be attributed to a project.
     extra = {}
     project = _meta_field(event, "project")
     estimate = _meta_field(event, "estimate")
@@ -380,18 +380,6 @@ def _cutoff(days: int) -> str:
     ).isoformat(timespec="seconds")
 
 
-def push_count(task_name: str) -> int:
-    try:
-        with _connect() as conn:
-            return conn.execute(
-                "SELECT COUNT(*) FROM task_events "
-                "WHERE action='pushed' AND task_name=? COLLATE NOCASE",
-                (task_name,),
-            ).fetchone()[0]
-    except Exception:
-        return 0
-
-
 def completed_names() -> set:
     try:
         with _connect() as conn:
@@ -423,21 +411,6 @@ def _project_rows(actions: tuple, days: int) -> list:
         except Exception:
             continue
     return out
-
-
-def velocity(project: str, days: int = 28) -> float:
-    """Evenings of work completed per week for a project.
-
-    Measured, not projected. This is the whole point of tracking it: summing
-    the estimates still open forecasts nothing when every session adds cards,
-    so the deadline sets the stakes and this sets the rate. A completion with
-    no estimate recorded counts as one evening.
-    """
-    total = 0
-    for _, extra in _project_rows(("completed",), days):
-        if (extra.get("project") or "").lower() == (project or "").lower():
-            total += extra.get("estimate") or 1
-    return round(total / (days / 7.0), 2)
 
 
 def days_since_activity(project: str, days: int = 180):
@@ -472,24 +445,6 @@ def weekly_counts(days: int = 7) -> dict:
         return {}
 
 
-def avg_slip_days(complexity: int | None = None, days: int = 90) -> float | None:
-    try:
-        q = (
-            "SELECT AVG(julianday(new_date) - julianday(due_date)) FROM task_events "
-            "WHERE action='pushed' AND origin IS NOT 'backfill' "
-            "AND new_date IS NOT NULL AND due_date IS NOT NULL AND ts >= ?"
-        )
-        params: list = [_cutoff(days)]
-        if complexity is not None:
-            q += " AND complexity=?"
-            params.append(complexity)
-        with _connect() as conn:
-            val = conn.execute(q, params).fetchone()[0]
-            return round(val, 1) if val is not None else None
-    except Exception:
-        return None
-
-
 def on_time_rate(days: int = 30) -> tuple[int, int] | None:
     try:
         with _connect() as conn:
@@ -505,36 +460,6 @@ def on_time_rate(days: int = 30) -> tuple[int, int] | None:
         return None
     on_time = sum(1 for ts, due in rows if ts[:10] <= due)
     return on_time, len(rows)
-
-
-def _is_open(conn: sqlite3.Connection, task_name: str) -> bool:
-    row = conn.execute(
-        "SELECT MAX(CASE WHEN action='created' THEN id END), "
-        "MAX(CASE WHEN action IN ('completed','deleted') THEN id END) "
-        "FROM task_events WHERE task_name=? COLLATE NOCASE",
-        (task_name,),
-    ).fetchone()
-    last_created, last_closed = row
-    if last_closed is None:
-        return True
-    return last_created is not None and last_created > last_closed
-
-
-def most_pushed_open_task(days: int = 90) -> tuple[str, int] | None:
-    try:
-        with _connect() as conn:
-            rows = conn.execute(
-                "SELECT task_name, COUNT(*) AS c FROM task_events "
-                "WHERE action='pushed' AND ts >= ? AND task_name IS NOT NULL "
-                "GROUP BY task_name COLLATE NOCASE ORDER BY c DESC",
-                (_cutoff(days),),
-            ).fetchall()
-            for name, count in rows:
-                if _is_open(conn, name):
-                    return name, count
-    except Exception:
-        pass
-    return None
 
 
 def _normalize_reason(reason: str) -> str:
@@ -565,20 +490,6 @@ def recurring_reasons(min_count: int = 3, days: int = 90) -> list[tuple[str, str
     return [
         (name, reason, c) for (name, reason, c) in counts.values() if c >= min_count
     ]
-
-
-def push_clusters(days: int = 30) -> dict[int, int]:
-    try:
-        with _connect() as conn:
-            rows = conn.execute(
-                "SELECT complexity, COUNT(*) FROM task_events "
-                "WHERE action='pushed' AND ts >= ? AND complexity IS NOT NULL "
-                "GROUP BY complexity",
-                (_cutoff(days),),
-            ).fetchall()
-            return dict(rows)
-    except Exception:
-        return {}
 
 
 def retro_lines(min_rows: int = 5) -> list[str]:
@@ -613,9 +524,20 @@ def retro_lines(min_rows: int = 5) -> list[str]:
     return lines
 
 
+def snapshot() -> bytes:
+    """The whole database, copied by SQLite so a write in progress can't tear it."""
+    copy = sqlite3.connect(":memory:")
+    with _connect() as conn:
+        conn.backup(copy)
+    return copy.serialize()
+
+
 if __name__ == "__main__":
-    init_db()
-    print("\n".join(retro_lines()))
+    if sys.argv[1:] == ["snapshot"]:  # run on the VM by scripts/backup_ledger.ps1
+        sys.stdout.buffer.write(snapshot())
+    else:
+        init_db()
+        print("\n".join(retro_lines()))
 
 
 # --- GLOBAL GRADE ---

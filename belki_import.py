@@ -39,11 +39,11 @@ cleared some other way.
 
 status:: parked marks a task Simon has deliberately abandoned but not done —
 the "dismiss without lying that it's complete" case `complete` can't cover
-without corrupting ledger.velocity(). Like a blocked task, a parked one is
+without corrupting the completion history. Like a blocked task, a parked one is
 excluded from evening allocation and import; unlike a blocked one, if it
 already has a tracked ⏰ event that event is deleted outright (recorded as
 `deleted` in the ledger, same path as delete_calendar_event, so it never
-counts toward velocity()). Removing status:: parked (or checking the task
+counts as finished work). Removing status:: parked (or checking the task
 `- [x]`) picks it back up on the next sync like any other task. This is
 unrelated to projects.md's own status:: field (project-level active/paused)
 — same field name, different card type, different scope.
@@ -62,11 +62,6 @@ each project actually has left, with the remainder going to undeadlined
 projects longest-untouched-first. The split is computed once and pinned for
 the week (state key 'allocation:<sunday>'), so finishing early leaves the
 week clear instead of pulling the next task into the gap.
-
-Forecasting uses measured output — ledger.velocity() — not the sum of open
-estimates. Tasks churn every session, so a burndown never converges and
-every project reads as doomed; the deadline sets the stakes and the
-completion history sets the rate.
 
 Sync is bidirectional: a task marked `- [x]` in Belki since the last sync
 is treated as completed and its ⏰ calendar event is deleted (via
@@ -597,48 +592,6 @@ def allocate_evenings(
     return alloc, lines
 
 
-def project_report(today: datetime.date = None) -> list:
-    """Per-project deadline vs measured rate, for the weekly summary.
-
-    Shows the required rate next to the observed one. A project is AT RISK
-    when it is producing slower than its deadline demands — which is a
-    statement about output, not about how many cards are open, so adding
-    tasks doesn't move it and finishing them does.
-    """
-    if not os.path.isdir(BELKI_PATH):
-        return []
-    tasks, _, _ = load_tasks()
-    projects, _note = load_projects()
-    today = today or datetime.datetime.now(ledger.TORONTO_TZ).date()
-
-    remaining: dict[str, int] = {}
-    for t in tasks:
-        if t["project"] and not t["done"]:
-            remaining[t["project"]] = remaining.get(t["project"], 0) + _need(t)
-    if not remaining:
-        return []
-
-    lines = ["📊 **Projects**"]
-    for name in sorted(remaining):
-        entry = _registry(projects, name)
-        if entry and entry.get("status", "active") != "active":
-            continue
-        due = (entry or {}).get("due")
-        if not due:
-            lines.append(f"• **{name}** — {remaining[name]} ev open")
-            continue
-        days_left = (due - today).days
-        need = remaining[name] / (max(days_left, 1) / 7.0)
-        observed = ledger.velocity(name)
-        flag = ""
-        if days_left <= 0:
-            flag = "  🔴 PAST DEADLINE"
-        elif observed < need:
-            flag = "  ⚠️ AT RISK"
-        lines.append(f"• **{name}** — {remaining[name]} ev open · due {due}{flag}")
-    return lines if len(lines) > 1 else []
-
-
 def _next_sunday_on_or_after(d: datetime.date) -> datetime.date:
     return d + datetime.timedelta(days=(6 - d.weekday()) % 7)
 
@@ -803,7 +756,7 @@ def sync(
     of parked or newly-blocked tasks (e.g. dry runs never pass one). Unlike
     complete_deadline, this records `deleted` in the ledger (via
     delete_calendar_event itself), not `completed` — neither parking nor
-    blocking a task may ever count toward velocity().
+    blocking a task may ever count as finished work.
     project_override: an explicit `sync belki <name>` — hands the whole week
     to that project and replaces whatever was pinned.
     dry_run: don't pin the allocation or complete anything (caller passes a
@@ -1135,7 +1088,7 @@ def sync(
                 needs_id = not _META_ID_RE.search(cur_desc)
                 # Same idea for project=: events predating the multi-project queue
                 # don't say which project they belong to, so they can't be grouped
-                # or credited to a project's velocity until this stamps them.
+                # or credited to a project until this stamps them.
                 needs_project = not _META_PROJECT_RE.search(cur_desc)
                 if not (
                     name_changed or desc_changed or due_changed or needs_id or needs_project
@@ -1161,9 +1114,9 @@ def sync(
                     bits.append("description updated")
                 if due_changed:
                     # cur_due == today means the event was due *today* right up
-                    # until this edit — i.e. a "due today" alert (morning
-                    # briefing / deadline_warning) may already have gone out
-                    # earlier the same day. Without this, the reconcile line
+                    # until this edit — i.e. a "due today" alert (the morning
+                    # briefing) may already have gone out earlier the same
+                    # day. Without this, the reconcile line
                     # reads as a routine update instead of a contradiction of
                     # something Simon was just told (task-postg2ap-3hnvkz,
                     # 2026-09-12: told "due today" at 09:00, silently moved to

@@ -1,8 +1,9 @@
-google-genai
-google-api-python-client
-google-auth-oauthlib
-google-auth-httplib2
-discord.py
-apscheduler
-pytz
- 
+# Pinned to what runs on the VM. To upgrade: change a version here, run the
+# tests, then rebuild. Unpinned, a rebuild could pull in a breaking release.
+google-genai==3.12.0
+google-api-python-client==2.204.1
+google-auth-oauthlib==1.6.0
+google-auth-httplib2==0.4.4
+discord.py==2.7.1
+apscheduler==3.11.4
+pytz==2026.6

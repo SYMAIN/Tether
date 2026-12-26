@@ -4,3 +4,4 @@ credentials.json
 tether.log
 data/
 __pycache__/
+.venv/

@@ -122,7 +122,7 @@ def build_meta(
         meta += f"belki_id={belki_id}\n"
     # The queue spans several projects at once, so an event has to say which
     # one it belongs to — for grouping in the summaries, and so completing it
-    # can be attributed to that project's velocity.
+    # can be attributed to that project.
     if project not in ("", None):
         meta += f"project={project}\n"
     # Belki's own priority:: tag (P1-P4) — used by priority_score() in place
@@ -412,23 +412,6 @@ def get_tether_deadlines():
     return [
         e for e in items if e.get("summary", "").startswith(DEADLINE_PREFIX)
     ]
-
-
-def get_events_in_window(hours_from_now: int):
-    """Returns Tether deadlines within the next N hours."""
-    now = datetime.datetime.now(TORONTO_TZ)
-    cutoff = now + datetime.timedelta(hours=hours_from_now)
-    deadlines = []
-    for e in get_tether_deadlines():
-        start_str = e.get("start", {}).get("dateTime")
-        if not start_str:
-            continue
-        start = datetime.datetime.fromisoformat(start_str)
-        if start.tzinfo is None:
-            start = TORONTO_TZ.localize(start)
-        if now <= start <= cutoff:
-            deadlines.append(e)
-    return deadlines
 
 
 def get_overdue_tether_events():
@@ -1313,9 +1296,9 @@ async def morning_briefing(weekly: bool = False):
         when = display.fmt_date(due, today) if due else "soon"
         lines.append(f"🎯 Focus: {_brief_label(focus)} — due {when}")
 
-    # The old deadline_warning() DM fired separately for everything due in the
-    # next 24h; folding it in here is the point of the rewrite — one message
-    # that says the same thing, next to the task it's about.
+    # A separate DM used to go out for everything due in the next 24h; folding
+    # it in here is the point of the rewrite — one message that says the same
+    # thing, next to the task it's about.
     also: dict[datetime.date, list] = {}
     for e in deadlines:
         if e is focus:
@@ -1417,19 +1400,6 @@ async def eod_sweep():
         else:
             await dm_user("✅ EOD — nothing overdue, nothing due tonight.")
     log(f"[EOD] {len(overdue)} overdue at EOD")
-
-
-async def deadline_warning():
-    upcoming = get_events_in_window(hours_from_now=24)
-    today = datetime.datetime.now(TORONTO_TZ).date()
-    for e in upcoming:
-        name = task_label(e)
-        start = datetime.datetime.fromisoformat(e["start"]["dateTime"])
-        if start.tzinfo is None:
-            start = TORONTO_TZ.localize(start)
-        due = e["start"]["dateTime"][11:16]
-        when = "today" if start.date() == today else "tomorrow"
-        await dm_user(f"⏰ **Heads up:** {name} is due {when} at {due}.")
 
 
 async def weekly_queue_summary():

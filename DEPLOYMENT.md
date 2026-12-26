@@ -151,11 +151,37 @@ cd /opt/tether/app && git pull
 docker compose up --build -d
 ```
 
+Package versions are pinned, so a rebuild only changes the code. Restarting
+clears the day's reminder count and `keep`s.
+
+## 10. Back up the ledger
+
+`data/ledger.db` exists only on the VM and can't be rebuilt.
+`scripts/backup_ledger.ps1` copies it to `data\backups` on a Windows PC, keeps
+every copy, and shows a message if it fails. Schedule it once, in PowerShell:
+
+```powershell
+$run = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File <repo>\scripts\backup_ledger.ps1 -Server user@<vm-ip> -KeyFile <path-to-key>'
+Register-ScheduledTask -TaskName 'Tether Ledger Backup' `
+    -Action (New-ScheduledTaskAction -Execute powershell.exe -Argument $run) `
+    -Trigger (New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At 10:00) `
+    -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries)
+```
+
+To restore, replace the file while the bot is stopped:
+
+```bash
+scp data/backups/ledger-<date>.db user@<vm-ip>:/tmp/ledger.db   # from the PC
+ssh user@<vm-ip>
+cd /opt/tether/app && docker compose stop
+sudo cp /tmp/ledger.db data/ledger.db && docker compose start
+```
+
 ## Notes
 
 - `docker-compose.yml`'s hardcoded DNS (`8.8.8.8`/`1.1.1.1`) was a fix for
   Docker's embedded DNS breaking when the Windows host switched to mobile
   tethering. Harmless on the VM (static network), left as-is.
 - `data/ledger.db` and `tether.log` are bind-mounted from `/opt/tether/app`
-  on the VM — back them up (`scp` or a cron'd copy) before any destructive
-  VM operation, same as you would on Windows.
+  on the VM — copy both before any destructive VM operation (step 10 covers
+  only the ledger).

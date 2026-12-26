@@ -61,10 +61,6 @@ hand its freed evening to the next task in the same week. A new week (or an
 explicit `sync belki <project>`, which hands the whole week to one project)
 recomputes the split.
 
-Forecasting compares each project's **measured** completion velocity against
-its required rate, not the sum of its open estimates, and flags projects
-falling behind as AT RISK (`weekly_queue_summary`, Sunday mornings).
-
 ### Urgent / ASAP Tasks
 
 Urgent tasks insert at the front of the queue and push existing deadlines back one week each.
@@ -103,7 +99,7 @@ the `⏰` prefix are Tether-managed.
 - Priority-aware ranking (`priority::` from Belki, keyword-inferred for ad-hoc tasks)
 - Google Calendar integration
 - Metadata tracking for postponed tasks
-- Proactive morning and evening reminders, plus weekly at-risk-project summaries
+- Proactive morning and evening reminders, plus a Sunday look at the week ahead
 - Overdue nag loop with quiet hours and per-task `keep` suppression
 - Content-blind push runway (repeated pushes buy progressively less runway)
 - Model fallback handling for Gemini API failures
@@ -138,7 +134,7 @@ when* lives anywhere else.
 
 A local SQLite ledger (`ledger.py`, default `data/ledger.db`) exists
 alongside it, but only for retrospective history — created/completed/pushed/
-kept/deleted/nag-ignored events — used for velocity forecasting and stats.
+kept/deleted/nag-ignored events — used for the weekly grade and stats.
 It is never consulted to decide what's currently due.
 
 ---
@@ -151,13 +147,15 @@ Tether/
 ├── belki_import.py      # Belki sync + project-deadline allocation
 ├── ledger.py            # SQLite task-history ledger (stats only, not scheduling)
 ├── agent.md             # System prompt and scheduling rules for the Gemini chat
-├── requirements.txt
+├── requirements.txt     # pinned to what production runs
 ├── dockerfile
 ├── docker-compose.yml
 ├── .env                 # not in git
 ├── credentials.json     # not in git
 ├── token.json           # not in git
-├── data/                # ledger.db, not in git
+├── data/                # ledger.db and its backups, not in git
+├── scripts/             # backup_ledger.ps1, weekly ledger copy to a PC
+├── tests/
 ├── start.bat
 └── stop.bat
 ```
@@ -198,8 +196,9 @@ LEDGER_DB=data/ledger.db       # SQLite task-history ledger
 Generate `token.json` locally before running Docker:
 
 ```bash
-pip install -r requirements.txt
-python main.py
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python main.py
 ```
 
 The OAuth client must be configured as:
@@ -267,7 +266,7 @@ Tether can proactively DM:
 
 - Morning schedule briefings
 - Upcoming deadline warnings
-- Weekly queue summaries (per project, flagging AT RISK ones)
+- The week ahead, on Sundays
 - Overdue task follow-ups
 
 ### Scheduled Jobs (America/Toronto)
@@ -276,13 +275,17 @@ Tether can proactively DM:
 | ---------------------- | -------------- |
 | `send_overdue_nag`     | Every 30 min   |
 | `midnight_nag_persist` | 00:00 daily    |
-| `run_morning_jobs`     | 09:00 daily    |
+| `run_morning_jobs`     | 09:00 Mon–Sat  |
+| `run_sunday_morning`   | Sunday 09:00   |
+| `upcoming_heads_up_job`| 18:00 daily    |
 | `eod_sweep`            | 22:00 daily    |
-| `weekly_queue_summary` | Sunday 09:00   |
 
-`send_overdue_nag` reconciles Belki every 30 min regardless of quiet hours;
-between 23:00–08:00 the nag *DM* itself only sends on the top of the hour,
-so overdue pressure doesn't buzz the phone all night. A task marked `keep`
+With `MORNING_BRIEFING_ENABLED=false`, `weekly_queue_summary` takes the Sunday
+slot and the weekday briefing is off.
+
+`send_overdue_nag` syncs Belki on every run. Reminders are paced separately:
+two quick ones, then one every two hours, and between 23:00–08:00 only on the
+hour. A task that has just gone overdue goes out on the next run. A task marked `keep`
 goes quiet until midnight, then resumes normal pressure the next day if
 still unresolved.
 
@@ -319,7 +322,7 @@ Current fallback chain:
 ```txt
 1. gemini-2.5-flash
 2. gemini-2.5-flash-lite
-3. gemini-2.0-flash
+3. gemini-3.8-flash
 ```
 
 ---
