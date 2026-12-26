@@ -1241,6 +1241,16 @@ def _brief_event(event: dict) -> str:
     return f"{summary} {start_label}–{end_label}"
 
 
+def _is_today(event: dict, today: datetime.date) -> bool:
+    """A timed event starting today, or an all-day one that covers today."""
+    start = event.get("start", {}) or {}
+    if start.get("dateTime"):
+        return start["dateTime"].startswith(today.isoformat())
+    # All-day events carry `date` instead of `dateTime`, and `end` is exclusive.
+    first, after = start.get("date"), (event.get("end", {}) or {}).get("date")
+    return bool(first and after) and first <= today.isoformat() < after
+
+
 async def morning_briefing(weekly: bool = False):
     """One DM: what's late, what's on today, what to do tonight.
 
@@ -1256,6 +1266,7 @@ async def morning_briefing(weekly: bool = False):
     if overdue:
         lines.append("Overdue: " + ", ".join(_brief_label(e) for e in overdue))
 
+    deadlines = get_tether_deadlines()
     # Tether's own ⏰ events are listed below as work, not as calendar entries —
     # an event whose summary merely starts with the prefix is the queue talking
     # to itself.
@@ -1263,14 +1274,15 @@ async def morning_briefing(weekly: bool = False):
         e
         for e in list_upcoming_events(20)
         if not e.get("summary", "").startswith(DEADLINE_PREFIX)
-        and e.get("start", {}).get("dateTime", "").startswith(today.isoformat())
+        and _is_today(e, today)
     ]
     if today_events:
         lines.append("Today: " + ", ".join(_brief_event(e) for e in today_events))
-    else:
+    elif not overdue and not deadlines:
+        # Only when it's true of the tasks as well: this line skips ⏰ events, so
+        # next to an overdue one it read as "you have nothing to do" (2026-12-24).
         lines.append("Today: nothing on the calendar")
 
-    deadlines = get_tether_deadlines()
     focus = rank_deadlines(deadlines)[0] if deadlines else None
     if focus:
         due = _due_date(focus)
