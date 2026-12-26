@@ -53,6 +53,7 @@ TEST_MODE = os.environ.get("TEST_MODE", "false").lower() == "true"
 unacknowledged_overdue: set[str] = set()
 nag_count: int = 0
 task_nag_counts: dict[str, int] = {}
+last_nag_at: datetime.datetime | None = None
 # Event IDs "kept" today — send_overdue_nag skips them until midnight_nag_persist
 # clears this, so `keep` actually suppresses nagging instead of being silently
 # re-added on the very next cycle (see the 2026-08-11 decision on this).
@@ -695,9 +696,9 @@ def nag_summary_header(nag_count: int) -> str:
     if nag_count == 0:
         return "📋 **Overdue tasks — respond to each one.**\n"
     elif nag_count == 1:
-        return "📋 **Still waiting on these. 30 minutes and no response.**\n"
+        return "📋 **Still waiting on these. No response yet.**\n"
     elif nag_count == 2:
-        return "📋 **An hour in. These are still unacknowledged.**\n"
+        return "📋 **Over two hours in. These are still unacknowledged.**\n"
     else:
         return random.choice(_NAG_HEADER_MAX).format(n=nag_count + 1)
 
@@ -1087,9 +1088,12 @@ def build_nag_embed(e: dict, session_nag_count: int) -> discord.Embed:
 
 
 # --- NAG LOOP ---
-# 23:00-08:00 Toronto: the phone still lights up, just once an hour instead
-# of every 30 min. Reconciliation still runs every cycle either way (see
-# below) — this only throttles the DM itself.
+# The job runs every 30 min around the clock because the Belki sync rides on
+# it; these only decide which runs also send a reminder: two quick ones, then
+# one every two hours. One per run was too many to act on (2026-12-26).
+# 23:00-08:00 Toronto, only on the hour.
+NAG_QUICK_ROUNDS = 2
+NAG_GAP = datetime.timedelta(hours=2)
 NIGHT_START_HOUR = 23
 NIGHT_END_HOUR = 8
 
@@ -1098,13 +1102,30 @@ def _in_quiet_hours(now: datetime.datetime) -> bool:
     return now.hour >= NIGHT_START_HOUR or now.hour < NIGHT_END_HOUR
 
 
+def _nag_round_due(now: datetime.datetime, pending: list[dict]) -> bool:
+    """Whether this run sends a reminder round.
+
+    The pace only spaces out repeats: a task that hasn't been in a round yet
+    goes out on the next run.
+    """
+    if _in_quiet_hours(now) and now.minute >= 30:
+        return False
+    if nag_count < NAG_QUICK_ROUNDS or last_nag_at is None:
+        return True
+    if any(e["id"] not in task_nag_counts for e in pending):
+        return True
+    # `now` is read after the sync, so a slow one makes the gap look short. Runs
+    # are 30 min apart, so five minutes of slack can't let a round out early.
+    return now - last_nag_at >= NAG_GAP - datetime.timedelta(minutes=5)
+
+
 async def send_overdue_nag():
-    global nag_count, unacknowledged_overdue, task_nag_counts
+    global nag_count, unacknowledged_overdue, task_nag_counts, last_nag_at
     # Reconcile against Belki first: without this, a task marked done there
     # keeps getting nagged for up to a day (until the next scheduled/manual
     # sync) because this loop only ever looked at the calendar directly.
     # Running it every cycle caps that staleness at 30 minutes. This always
-    # runs, even during quiet hours — only the nag DM itself is throttled.
+    # runs — only the reminder itself is paced.
     try:
         await dm_sync_result(*run_belki_sync())
     except Exception as e:
@@ -1130,11 +1151,7 @@ async def send_overdue_nag():
         return
 
     now = datetime.datetime.now(TORONTO_TZ)
-    # The job itself still fires every 30 min (CronTrigger minute="*/30") so
-    # Belki reconciliation above stays on its normal cadence; overnight, only
-    # the top-of-the-hour tick actually sends, collapsing the nag DM to
-    # hourly without touching the scheduler's trigger.
-    if _in_quiet_hours(now) and now.minute >= 30:
+    if not _nag_round_due(now, pending):
         return
 
     # Every send below is isolated: one failed DM (Discord 4xx, transient
@@ -1146,10 +1163,8 @@ async def send_overdue_nag():
         user = await bot.fetch_user(DISCORD_USER_ID)
     except Exception as ex:
         log(f"[NAG] fetch_user failed: {ex}")
-    try:
-        await dm_user(nag_summary_header(nag_count).strip())
-    except Exception as ex:
-        log(f"[NAG] header send failed: {ex}")
+    # Rides on the first card that lands, not in a message of its own.
+    header = nag_summary_header(nag_count).strip()
     # priority_score: LOWER = more urgent (rank_deadlines sorts ascending).
     ranked = sorted(pending, key=priority_score)
     for e in ranked[:NAG_EMBED_CAP]:
@@ -1157,7 +1172,12 @@ async def send_overdue_nag():
         try:
             if user is None:
                 raise RuntimeError("no user handle")
-            await user.send(embed=build_nag_embed(e, task_nag_counts.get(eid, 0)), view=nag_view(eid))
+            await user.send(
+                content=header,
+                embed=build_nag_embed(e, task_nag_counts.get(eid, 0)),
+                view=nag_view(eid),
+            )
+            header = None
         except Exception as ex:
             log(f"[NAG] embed send failed for {eid}: {ex}")
         task_nag_counts[eid] = task_nag_counts.get(eid, 0) + 1
@@ -1176,6 +1196,7 @@ async def send_overdue_nag():
         for e in rest:
             task_nag_counts[e["id"]] = task_nag_counts.get(e["id"], 0) + 1
     nag_count += 1
+    last_nag_at = now
     log(f"[NAG #{nag_count}] {len(pending)} unacknowledged tasks")
 
 

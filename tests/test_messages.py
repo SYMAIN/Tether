@@ -78,8 +78,12 @@ class FakeCalendar:
 class FakeUser:
     def __init__(self):
         self.sent = []  # (text, card title) per Discord message
+        self.failures = 0  # sends left to reject
 
     async def send(self, content=None, *, embed=None, view=None):
+        if self.failures:
+            self.failures -= 1
+            raise RuntimeError("Discord said no")
         self.sent.append((content, embed.title if embed else None))
 
 
@@ -323,3 +327,84 @@ def test_finishing_the_last_task_clears_the_queue(tether):
     tether.calendar.add(FENCE)
     [done] = main.get_overdue_tether_events()
     assert main.do_complete(done) == "✅ **[fence] Paint the fence** done. Queue is clear."
+
+
+# --- reminder pace ---
+# One round every 30 minutes was too many to act on.
+@pytest.fixture
+def nagging(tether, monkeypatch):
+    tether.syncs = 0
+
+    def sync():
+        tether.syncs += 1
+        return "", 0, 0, 0, main.belki_import.STATUS_OK
+
+    monkeypatch.setattr(main, "run_belki_sync", sync)
+    monkeypatch.setattr(main, "last_nag_at", None)
+    return tether
+
+
+def rounds(t, start, end):
+    """Runs the 30-minute job from start to end; returns when a round went out."""
+    times, t.now = [], start
+    while t.now <= end:
+        before = len(t.user.sent)
+        asyncio.run(main.send_overdue_nag())
+        if len(t.user.sent) > before:
+            times.append(f"{t.now:%H:%M}")
+        t.now += datetime.timedelta(minutes=30)
+    return times
+
+
+def test_two_quick_reminders_then_one_every_two_hours(nagging):
+    nagging.calendar.add(FENCE)
+    assert rounds(nagging, at(24, 9), at(24, 16)) == ["09:00", "09:30", "11:30", "13:30", "15:30"]
+
+
+def test_overnight_reminders_stay_on_the_hour(nagging):
+    nagging.calendar.add(FENCE)
+    assert rounds(nagging, at(25, 0), at(25, 9, 30)) == [
+        "00:00", "01:00", "03:00", "05:00", "07:00", "09:00",
+    ]
+
+
+def test_a_slow_sync_does_not_cost_a_round(nagging):
+    nagging.calendar.add(FENCE)
+    # The clock is read after the sync, so rounds are never exactly 2 h apart.
+    for when in (at(24, 9, 0, 50), at(24, 9, 30, 50), at(24, 11, 30, 5)):
+        nagging.now = when
+        asyncio.run(main.send_overdue_nag())
+    assert len(nagging.user.sent) == 3
+
+
+def test_a_newly_overdue_task_does_not_wait_for_the_next_round(nagging):
+    due = {"dateTime": "2026-12-24T10:10:00-05:00"}
+    nagging.calendar.add(FENCE, {**task("Post the letter", "2026-12-24", "letter"), "start": due, "end": due})
+    assert rounds(nagging, at(24, 9), at(24, 13)) == ["09:00", "09:30", "10:30", "12:30"]
+
+
+def test_the_belki_sync_still_runs_every_30_minutes(nagging):
+    nagging.calendar.add(FENCE)
+    rounds(nagging, at(24, 9), at(24, 12))
+    assert nagging.syncs == 7
+
+
+def test_a_round_is_one_message_per_task(nagging):
+    nagging.calendar.add(FENCE, task("Renew the permit", "2026-12-22", "permit", "P1"))
+    asyncio.run(main.send_overdue_nag())
+    (first, title1), (second, title2) = nagging.user.sent
+    assert (title1, title2) == ("Renew the permit", "Paint the fence")
+    assert first.startswith("📋") and second is None
+
+
+def test_the_header_moves_on_if_the_first_card_fails(nagging):
+    nagging.calendar.add(FENCE, task("Renew the permit", "2026-12-22", "permit", "P1"))
+    nagging.user.failures = 1
+    asyncio.run(main.send_overdue_nag())
+    [(text, title)] = nagging.user.sent
+    assert title == "Paint the fence" and text.startswith("📋")
+
+
+def test_reminder_headers_do_not_name_a_wait_that_is_no_longer_true():
+    assert "30 minutes" not in main.nag_summary_header(1)
+    assert "An hour in" not in main.nag_summary_header(2)

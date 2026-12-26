@@ -99,6 +99,7 @@ async def test_nag():
         await dm_user("📋 Nag test — no overdue tasks found.")
         return
     for cycle in range(3):
+        main.last_nag_at = None  # send all three now, not at the real pace
         print(f"[NAG TEST] Cycle {cycle + 1}")
         await main.send_overdue_nag()
 
