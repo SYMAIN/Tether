@@ -1382,10 +1382,19 @@ def weekly_section() -> list[str]:
 
 
 async def eod_sweep():
-    """EOD sweep — nag loop handles primary pressure; this just logs."""
+    """22:00: what is still due tonight. Overdue tasks are left to the nag loop."""
     overdue = get_overdue_tether_events()
     if not overdue:
-        await dm_user("✅ EOD — no overdue tasks. Queue is clean.")
+        # Tasks are due at 23:59, so at 22:00 "nothing overdue" says nothing
+        # about tonight.
+        today = datetime.datetime.now(TORONTO_TZ).date()
+        tonight = [e for e in get_tether_deadlines() if _due_date(e) == today]
+        if tonight:
+            await dm_user(
+                "⏰ EOD — still due tonight: " + ", ".join(_brief_label(e) for e in tonight)
+            )
+        else:
+            await dm_user("✅ EOD — nothing overdue, nothing due tonight.")
     log(f"[EOD] {len(overdue)} overdue at EOD")
 
 
@@ -1787,7 +1796,7 @@ def do_complete(e: dict) -> str:
     unacknowledged_overdue.discard(e["id"])
     task_nag_counts.pop(e["id"], None)
     log(f"[COMPLETE] {clean_name(e['summary'])}")
-    remaining = get_tether_deadlines()
+    remaining = get_overdue_tether_events() + get_tether_deadlines()
     if remaining:
         nxt = rank_deadlines(remaining)[0]
         return (
@@ -1795,6 +1804,19 @@ def do_complete(e: dict) -> str:
             f"due {nxt['start']['dateTime'][:10]}."
         )
     return f"✅ **{task_label(e)}** done. Queue is clear."
+
+
+def do_query(task_title: str) -> str:
+    """Answers "when is X due?", for overdue tasks too. Returns the reply text."""
+    overdue = get_overdue_tether_events()
+    matches = resolve_task(task_title, overdue + get_tether_deadlines())
+    if not matches:
+        return f"No scheduled task matching **{task_title}**."
+    e = matches[0]
+    due = e["start"]["dateTime"][:10]
+    if e in overdue:
+        return f"**{task_label(e)}** was due {due} and is overdue."
+    return f"**{task_label(e)}** is due {due}."
 
 
 @bot.event
@@ -2027,21 +2049,9 @@ async def on_message(message):
 
             # --- QUERY ---
             if command.get("action") == "query":
-                task_title = command.get("task_title") or ""
-                deadlines = get_tether_deadlines()
-                matches = resolve_task(task_title, deadlines)
-                if not matches:
-                    await message.reply(
-                        f"No scheduled task matching **{task_title}**.",
-                        mention_author=False,
-                    )
-                else:
-                    e = matches[0]
-                    name = task_label(e)
-                    due = e["start"]["dateTime"][:10]
-                    await message.reply(
-                        f"**{name}** is due {due}.", mention_author=False
-                    )
+                await message.reply(
+                    do_query(command.get("task_title") or ""), mention_author=False
+                )
                 return
 
             # --- PASS TO SCHEDULER SESSION ---

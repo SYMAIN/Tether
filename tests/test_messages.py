@@ -267,3 +267,59 @@ def test_sync_after_midnight_has_nothing_to_report(tether, monkeypatch, tmp_path
     tether.now = at(25, 0, 30)
     asyncio.run(main.dm_sync_result(*main.run_belki_sync()))
     assert tether.user.sent == []
+
+
+# --- "all clear" only when it is ---
+# Each of these looked at upcoming tasks or at overdue ones, never both.
+LATE = task("Renew the permit", "2026-12-22", "permit")  # also overdue on the 24th
+
+
+def end_of_day(t):
+    t.now = at(24, 22)
+    asyncio.run(main.eod_sweep())
+    return [text for text, _ in t.user.sent]
+
+
+def test_end_of_day_names_what_is_still_due_tonight(tether):
+    tether.calendar.add(BANK, TAX)
+    assert end_of_day(tether) == ["⏰ EOD — still due tonight: Call the bank (bank)"]
+
+
+def test_end_of_day_is_clear_when_nothing_is_due_tonight(tether):
+    tether.calendar.add(TAX)
+    assert end_of_day(tether) == ["✅ EOD — nothing overdue, nothing due tonight."]
+
+
+def test_end_of_day_leaves_overdue_tasks_to_the_reminders(tether):
+    tether.calendar.add(FENCE, BANK)
+    assert end_of_day(tether) == []
+
+
+def test_due_date_question_finds_an_overdue_task(tether):
+    tether.calendar.add(FENCE, TAX)
+    assert main.do_query("fence") == "**[fence] Paint the fence** was due 2026-12-23 and is overdue."
+
+
+def test_due_date_question_on_an_upcoming_task(tether):
+    tether.calendar.add(FENCE, TAX)
+    assert main.do_query("tax") == "**[tax] File the tax form** is due 2026-12-28."
+
+
+def test_due_date_question_on_an_unknown_task(tether):
+    tether.calendar.add(FENCE)
+    assert main.do_query("piano") == "No scheduled task matching **piano**."
+
+
+def test_finishing_a_task_mentions_the_overdue_one_that_is_left(tether):
+    tether.calendar.add(FENCE, LATE)
+    done = main.get_overdue_tether_events()[1]
+    assert main.do_complete(done) == (
+        "✅ **[fence] Paint the fence** done. "
+        "Up next: **[permit] Renew the permit** — due 2026-12-22."
+    )
+
+
+def test_finishing_the_last_task_clears_the_queue(tether):
+    tether.calendar.add(FENCE)
+    [done] = main.get_overdue_tether_events()
+    assert main.do_complete(done) == "✅ **[fence] Paint the fence** done. Queue is clear."
